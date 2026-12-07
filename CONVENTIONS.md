@@ -334,4 +334,4 @@ Before committing code, always verify the following:
 - **Camel extensions**: `camel-quarkus-*` (not plain camel)
 - **Native image**: `@RegisterForReflection` annotations, `native` Maven profile for GraalVM builds
 - **Build plugins**: Spotless, Flatten Maven Plugin, Maven Release Plugin, Frontend Maven Plugin (Node/Yarn for UI)
-- **Distribution**: Maven Central with GPG signing
+- **Release preparation**: The manual backend workflow signs artifacts and the Git tag; it does not publish artifacts to Maven Central or deploy RHDA.
