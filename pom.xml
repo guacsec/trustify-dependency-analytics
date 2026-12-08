@@ -51,7 +51,7 @@
     <!-- Dependencies -->
     <trustify-da-api.version>2.0.12</trustify-da-api.version>
     <sentry.version>7.8.0</sentry.version>
-    <spdx.version>2.0.4</spdx.version>
+    <spdx.version>2.0.7</spdx.version>
     <htmlunit.version>4.21.0</htmlunit.version>
     <wiremock.version>3.13.2</wiremock.version>
     <cvss-calculator.version>1.5.1</cvss-calculator.version>
@@ -384,8 +384,8 @@
                 <include>*.yaml</include>
                 <include>*.json</include>
               </includes>
-              <trimTrailingWhitespace />
-              <endWithNewline />
+              <trimTrailingWhitespace/>
+              <endWithNewline/>
               <indent>
                 <spaces>true</spaces>
                 <spacesPerTab>4</spacesPerTab>
@@ -402,11 +402,11 @@
               <style>GOOGLE</style>
               <reflowLongStrings>true</reflowLongStrings>
             </googleJavaFormat>
-            <formatAnnotations />
+            <formatAnnotations/>
             <importOrder>
               <order>java|javax,org,com,io</order>
             </importOrder>
-            <removeUnusedImports />
+            <removeUnusedImports/>
             <licenseHeader>
               <file>${project.basedir}/src/license/java_header.txt</file>
             </licenseHeader>
