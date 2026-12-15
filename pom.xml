@@ -34,7 +34,7 @@
     <!-- Plugins -->
     <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
     <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
-    <quarkus.platform.version>3.39.5</quarkus.platform.version>
+    <quarkus.platform.version>3.40.2</quarkus.platform.version>
     <resources-plugin.version>3.5.0</resources-plugin.version>
     <build-helper-maven-plugin.version>3.6.2</build-helper-maven-plugin.version>
     <compiler-plugin.version>3.16.0</compiler-plugin.version>
@@ -61,6 +61,13 @@
     <corepack.version>v0.32.0</corepack.version>
   </properties>
 
+  <repositories>
+    <repository>
+      <id>redhat-ga</id>
+      <url>https://maven.repository.redhat.com/ga/</url>
+    </repository>
+  </repositories>
+
   <dependencyManagement>
     <dependencies>
       <dependency>
@@ -77,6 +84,26 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
+      <!-- Transitive dependencies override - BEGIN -->
+      <!-- CVE-2026-110879 -->
+      <dependency>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <artifactId>jackson-databind</artifactId>
+        <version>2.21.8.redhat-00001</version>
+      </dependency>
+      <!-- CVE-2026-118259 -->
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-api</artifactId>
+        <version>1.62.0.redhat-00001</version>
+      </dependency>
+      <!-- CVE-2026-59296 -->
+      <dependency>
+        <groupId>io.micrometer</groupId>
+        <artifactId>micrometer-core</artifactId>
+        <version>1.17.1.redhat-00001</version>
+      </dependency>
+      <!-- Transitive dependencies override - END -->
     </dependencies>
   </dependencyManagement>
   <dependencies>
