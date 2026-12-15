@@ -17,6 +17,13 @@
 
 package io.github.guacsec.trustifyda.integration;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static io.github.guacsec.trustifyda.extensions.WiremockExtension.TRUSTIFY_TOKEN;
 import static io.restassured.RestAssured.given;
 import static org.apache.camel.Exchange.CONTENT_TYPE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,6 +114,55 @@ public class HtmlReportTest extends AbstractAnalysisTest {
     assertEquals(
         "https://maven.repository.redhat.com/ga/com/fasterxml/jackson/core/jackson-databind/2.13.1.2-redhat-00001",
         remediationLink.getValue());
+  }
+
+  @Test
+  public void testHtmlVulnerabilityTitleWithScriptEndTag() throws IOException {
+    // Regression test: a CVE title containing a literal "</script" used to terminate the
+    // inline <script> element that carries window.appData, leaving the embedded data broken.
+    // The React app then crashed with "Cannot read properties of undefined (reading 'report')".
+    stubAllProviders();
+    server.stubFor(
+        post(urlEqualTo(Constants.TRUSTIFY_ANALYZE_PATH))
+            .atPriority(1) // takes precedence over the generic stub from stubAllProviders()
+            .withHeader(Constants.AUTHORIZATION_HEADER, equalTo("Bearer " + TRUSTIFY_TOKEN))
+            .withHeader(CONTENT_TYPE, containing(MediaType.APPLICATION_JSON))
+            .withRequestBody(
+                equalToJson(loadFileAsString("__files/trustify/maven_request.json"), true, false))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader(CONTENT_TYPE, MediaType.APPLICATION_JSON)
+                    .withBodyFile("trustify/maven_report_script_title.json")));
+
+    String body =
+        given()
+            .header(CONTENT_TYPE, Constants.CYCLONEDX_MEDIATYPE_JSON)
+            .body(loadSBOMFile(CYCLONEDX))
+            .header("Accept", MediaType.TEXT_HTML)
+            .when()
+            .post("/api/v5/analysis")
+            .then()
+            .assertThat()
+            .statusCode(200)
+            .contentType(MediaType.TEXT_HTML)
+            .extract()
+            .body()
+            .asString();
+
+    // The raw "</script" from the vulnerability title must not appear inside the inline data
+    assertTrue(
+        !body.contains("</script at the end of a serialized function body"),
+        "HTML report must not contain a raw \"</script\" from embedded data");
+
+    var webClient = initWebClient();
+    // executes the inline scripts; throws on script errors (e.g. broken window.appData)
+    HtmlPage page = extractPage(webClient, body);
+
+    String pageText = page.asNormalizedText();
+    assertTrue(
+        pageText.contains("overview of security issues"),
+        "Report should render once window.appData is intact");
   }
 
   @Test
