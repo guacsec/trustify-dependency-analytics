@@ -61,13 +61,6 @@
     <corepack.version>v0.32.0</corepack.version>
   </properties>
 
-  <repositories>
-    <repository>
-      <id>redhat-ga</id>
-      <url>https://maven.repository.redhat.com/ga/</url>
-    </repository>
-  </repositories>
-
   <dependencyManagement>
     <dependencies>
       <dependency>
@@ -84,26 +77,6 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
-      <!-- Transitive dependencies override - BEGIN -->
-      <!-- CVE-2026-110879 -->
-      <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-databind</artifactId>
-        <version>2.21.8.redhat-00001</version>
-      </dependency>
-      <!-- CVE-2026-118259 -->
-      <dependency>
-        <groupId>io.opentelemetry</groupId>
-        <artifactId>opentelemetry-api</artifactId>
-        <version>1.62.0.redhat-00001</version>
-      </dependency>
-      <!-- CVE-2026-59296 -->
-      <dependency>
-        <groupId>io.micrometer</groupId>
-        <artifactId>micrometer-core</artifactId>
-        <version>1.17.1.redhat-00001</version>
-      </dependency>
-      <!-- Transitive dependencies override - END -->
     </dependencies>
   </dependencyManagement>
   <dependencies>
