@@ -90,8 +90,13 @@ public class ReportTemplate {
   }
 
   private String sanitize(String report) {
-    String sanitizedReport = report.replaceAll("<script>", "\\\\<script\\\\>");
-    sanitizedReport = sanitizedReport.replaceAll("%40", "");
+    // Escape "<" so markup-like sequences inside string values (e.g. "</script>") cannot
+    // terminate the enclosing <script> element or open an HTML comment. "\\u003c" is a valid
+    // escape in both JSON and JavaScript string literals, so the embedded data is unaffected.
+    String sanitizedReport = report.replace("<", "\\u003c");
+    // U+2028/U+2029 are valid in JSON but terminate JavaScript string literals in older engines
+    sanitizedReport = sanitizedReport.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    sanitizedReport = sanitizedReport.replace("%40", "");
     return sanitizedReport;
   }
 
