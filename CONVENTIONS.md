@@ -287,7 +287,7 @@ When constructing Package URL (PURL) strings with qualifiers:
 ## Commit Messages
 
 - Conventional Commits: `<type>(<scope>): <description>`
-- Release commits: `build(release): <message>` (configured in Maven Release Plugin)
+- Release commits: `build(release): <message>` (created by the [backend release workflow](RELEASE.md))
 - Tags: `v<semver>` (e.g., `v2.0.0`)
 
 ## HTML Report Generation
@@ -334,4 +334,4 @@ Before committing code, always verify the following:
 - **Camel extensions**: `camel-quarkus-*` (not plain camel)
 - **Native image**: `@RegisterForReflection` annotations, `native` Maven profile for GraalVM builds
 - **Build plugins**: Spotless, Flatten Maven Plugin, Maven Release Plugin, Frontend Maven Plugin (Node/Yarn for UI)
-- **Release preparation**: The manual backend workflow signs artifacts and the Git tag; it does not publish artifacts to Maven Central or deploy RHDA.
+- **Backend releases**: The [Release workflow](RELEASE.md) publishes an unsigned annotated Git tag and a GitHub Release after the protected PR merges. It does not sign artifacts, publish to Maven Central, or deploy RHDA.
