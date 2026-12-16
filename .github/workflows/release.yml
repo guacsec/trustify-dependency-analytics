@@ -117,34 +117,40 @@ jobs:
   check-release-merge:
     name: Check release PR merge
     if: >-
-      github.event_name == 'push' && !github.event.deleted &&
+      github.event_name == 'push' && !github.event.created && !github.event.deleted &&
       github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      pr: ${{ steps.merge.outputs.pr }}
+      releases: ${{ steps.merge.outputs.releases }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Find the PR merged at this SHA
+      - name: Find release PRs merged in this push
         id: merge
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_APP_BOT_LOGIN: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          pr=$(bash .github/scripts/release.sh find-merged-pr "$GITHUB_SHA")
-          printf 'pr=%s\n' "$pr" >> "$GITHUB_OUTPUT"
+          releases=$(bash .github/scripts/release.sh find-merged-releases "$PUSH_BEFORE" "$GITHUB_SHA" | jq -cs '.')
+          printf 'releases=%s\n' "$releases" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish verified backend release
     needs: check-release-merge
-    if: needs.check-release-merge.outputs.pr != ''
+    if: needs.check-release-merge.outputs.releases != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        release: ${{ fromJSON(needs.check-release-merge.outputs.releases) }}
     runs-on: ubuntu-latest
     environment: backend-release
     steps:
@@ -159,7 +165,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ matrix.release.merge }}
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
 
@@ -167,5 +173,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           RELEASE_APP_BOT_LOGIN: ${{ vars.RELEASE_APP_BOT_LOGIN }}
-          RELEASE_PR: ${{ needs.check-release-merge.outputs.pr }}
-        run: bash .github/scripts/release.sh publish "$RELEASE_PR" "$GITHUB_SHA"
+          RELEASE_PR: ${{ matrix.release.pr }}
+          RELEASE_MERGE_SHA: ${{ matrix.release.merge }}
+        run: bash .github/scripts/release.sh publish "$RELEASE_PR" "$RELEASE_MERGE_SHA"
