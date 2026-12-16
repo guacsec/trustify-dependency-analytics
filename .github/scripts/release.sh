@@ -28,6 +28,33 @@ release_pr_filter='
   .base.repo.full_name == $repo and .base.ref == "main" and
   (.head.ref | startswith("release/v"))'
 
+find_merged_pr() {
+  local merge=$1 subject prs match delay
+  require_sha "$merge"
+  # Only a merge of the generated next-snapshot commit is a release candidate.
+  subject=$(git show -s --format=%s "$merge^2" 2>/dev/null) || return 0
+  [[ "$subject" == 'build(release): start '* ]] || return 0
+  require_app
+
+  # The association can lag the push event. Retry only for release candidates.
+  for delay in 0 2 4 8; do
+    if (( delay )); then sleep "$delay"; fi
+    prs=$(api --paginate --slurp "repos/$repo/commits/$merge/pulls")
+    match=$(jq -r --arg repo "$repo" --arg bot "$bot" --arg merge "$merge" "
+      [.[][] | select(.merged_at != null and .merge_commit_sha == \$merge)]
+      | if length == 0 then \"unindexed\"
+        else map(select($release_pr_filter))
+        | if length > 1 then error(\"Multiple release PRs match this merge\") else .[0].number // \"ordinary\" end
+        end" <<< "$prs")
+    case "$match" in
+      ordinary) return 0 ;;
+      unindexed) ;;
+      *) printf '%s\n' "$match"; return 0 ;;
+    esac
+  done
+  fail "Could not identify the merged PR for $merge. Re-run this Release run."
+}
+
 verify_candidate() (
   local head=$1 tag=$2 stable base base_snapshot next expected scratch
   local -a parents
@@ -269,9 +296,10 @@ publish() {
 }
 
 case "${1:-}" in
+  find-merged-pr) find_merged_pr "$2" ;;
   verify-candidate) verify_candidate "$2" "$3" ;;
   test-candidate) test_candidate "$2" "$3" ;;
   open-pr) open_pr "$2" "$3" "$4" "$5" "$6" ;;
   publish) publish "$2" "$3" ;;
-  *) fail 'Expected verify-candidate, test-candidate, open-pr, or publish.' ;;
+  *) fail 'Expected find-merged-pr, verify-candidate, test-candidate, open-pr, or publish.' ;;
 esac
