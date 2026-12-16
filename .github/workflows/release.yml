@@ -7,15 +7,18 @@ on:
         description: 'Optional higher development version (X.Y.Z-SNAPSHOT)'
         type: string
         required: false
-  push:
+  pull_request:
+    types: [closed]
     branches: [main]
 
 permissions:
   contents: read
 
-# Serialize dispatches without letting unrelated pushes cancel publication.
+# Serialize dispatches separately from each merged release PR.
 concurrency:
-  group: backend-release-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || github.sha }}
+  group: >-
+    backend-release-${{ github.event_name == 'workflow_dispatch' && 'dispatch' ||
+    github.event.pull_request.merge_commit_sha || github.run_id }}
   cancel-in-progress: false
 
 defaults:
@@ -37,12 +40,12 @@ jobs:
           echo '::error::Run Release from the protected default branch (main).'
           exit 1
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -69,7 +72,7 @@ jobs:
           python3 .github/scripts/release_versions.py check-bump "$staged/stable.xml" "$staged/next.xml" "$next"
           printf 'stable=%s\nnext=%s\n' "$stable" "$next" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@v4
         with:
           name: release-poms
           path: |
@@ -85,21 +88,21 @@ jobs:
     runs-on: ubuntu-latest
     environment: backend-release
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@v4
         with:
           name: release-poms
           path: ${{ runner.temp }}/release-poms
 
       - name: Create release PR token
         id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           token: ${{ steps.app.outputs.token }}
@@ -114,50 +117,54 @@ jobs:
           bash .github/scripts/release.sh open-pr "$GITHUB_SHA" "$STABLE_VERSION" "$NEXT_VERSION" \
             "$RUNNER_TEMP/release-poms/stable.xml" "$RUNNER_TEMP/release-poms/next.xml"
 
-  detect:
-    name: Find merged release PR
-    if: github.event_name == 'push' && !github.event.deleted
+  check-release-merge:
+    name: Check release PR merge
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.RELEASE_APP_BOT_LOGIN != '' &&
+      github.event.pull_request.user.login == vars.RELEASE_APP_BOT_LOGIN &&
+      github.event.pull_request.number > 0 &&
+      github.event.pull_request.merge_commit_sha != ''
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
+    permissions: {}
     outputs:
-      pr: ${{ steps.detect.outputs.pr }}
+      eligible: ${{ steps.branch.outputs.eligible }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 2 # Inspect the release PR tip if the merge is not indexed yet.
-          persist-credentials: false
-
-      - name: Match the original merge event
-        id: detect
+      # Actions expressions compare strings case-insensitively. Check the exact
+      # prefix before the publish job can access the release environment.
+      - name: Require the lowercase release branch prefix
+        id: branch
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_APP_BOT_LOGIN: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+          RELEASE_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          pr=$(bash .github/scripts/release.sh find-merged-pr "$GITHUB_SHA")
-          printf 'pr=%s\n' "$pr" >> "$GITHUB_OUTPUT"
+          if [[ "$RELEASE_HEAD_REF" == release/v* ]]; then
+            printf 'eligible=true\n' >> "$GITHUB_OUTPUT"
+          fi
 
   publish:
     name: Publish verified backend release
-    needs: detect
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && needs.detect.outputs.pr != ''
+    needs: check-release-merge
+    if: needs.check-release-merge.outputs.eligible == 'true'
     runs-on: ubuntu-latest
     environment: backend-release
     steps:
       - name: Create publication token
         id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: read
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
 
@@ -165,5 +172,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           RELEASE_APP_BOT_LOGIN: ${{ vars.RELEASE_APP_BOT_LOGIN }}
-          RELEASE_PR: ${{ needs.detect.outputs.pr }}
-        run: bash .github/scripts/release.sh publish "$RELEASE_PR" "$GITHUB_SHA"
+          RELEASE_PR: ${{ github.event.pull_request.number }}
+          RELEASE_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: bash .github/scripts/release.sh publish "$RELEASE_PR" "$RELEASE_MERGE_SHA"

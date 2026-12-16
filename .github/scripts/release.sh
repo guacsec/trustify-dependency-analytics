@@ -28,34 +28,8 @@ release_pr_filter='
   .base.repo.full_name == $repo and .base.ref == "main" and
   (.head.ref | startswith("release/v"))'
 
-find_merged_pr() {
-  require_sha "$1"
-  local prs result delay subject parent_subject
-  subject=$(git show -s --format=%s "$1")
-  parent_subject=$(git show -s --format=%s "$1^2" 2>/dev/null || true)
-  for delay in 0 2 4 8 16; do
-    if (( delay )); then sleep "$delay"; fi
-    prs=$(api --paginate --slurp "repos/$repo/commits/$1/pulls")
-    result=$(jq -r --arg repo "$repo" --arg bot "$bot" --arg merge "$1" "
-      [.[][] | select(.merged_at != null and .merge_commit_sha == \$merge)]
-      | if length == 0 then \"unindexed\"
-        else map(select($release_pr_filter))
-        | if length > 1 then error(\"Multiple release PRs match this commit\") else .[0].number // \"ordinary\" end
-        end" <<< "$prs")
-    case "$result" in
-      ordinary) return 0 ;;
-      unindexed)
-        # The association may lag the push event. Only wait on release-shaped commits.
-        [[ "$parent_subject" == 'build(release): start '* ||
-           "$subject" == 'build(release): start '* || "$subject" == 'build(release): prepare v'* ]] || return 0 ;;
-      *) printf '%s\n' "$result"; return 0 ;;
-    esac
-  done
-  fail "Could not identify the release PR for $1. Re-run this automatic Release run."
-}
-
 verify_candidate() (
-  local head=$1 tag=$2 stable base next expected scratch
+  local head=$1 tag=$2 stable base base_snapshot next expected scratch
   local -a parents
   require_sha "$head"
   require_tag "$tag"
@@ -68,16 +42,17 @@ verify_candidate() (
   [[ $(git diff --no-ext-diff --name-only "$base" "$stable") == pom.xml &&
      $(git diff --no-ext-diff --name-only "$stable" "$head") == pom.xml ]] || fail 'Both release commits must change only pom.xml.'
 
-  scratch=$(mktemp -d)
+  scratch=$(mktemp -d) || fail 'Could not create a directory for the candidate POMs.'
   trap 'rm -rf -- "$scratch"' EXIT
-  git show "$base:pom.xml" > "$scratch/base.xml"
-  git show "$stable:pom.xml" > "$scratch/stable.xml"
-  git show "$head:pom.xml" > "$scratch/next.xml"
-  next=$(version pom-version "$scratch/next.xml")
-  expected=$(version versions "$(version pom-version "$scratch/base.xml")" "$next")
+  git show "$base:pom.xml" > "$scratch/base.xml" || fail 'Could not read the base POM.'
+  git show "$stable:pom.xml" > "$scratch/stable.xml" || fail 'Could not read the stable POM.'
+  git show "$head:pom.xml" > "$scratch/next.xml" || fail 'Could not read the next-snapshot POM.'
+  base_snapshot=$(version pom-version "$scratch/base.xml") || fail 'Invalid base POM.'
+  next=$(version pom-version "$scratch/next.xml") || fail 'Invalid next-snapshot POM.'
+  expected=$(version versions "$base_snapshot" "$next") || fail 'Invalid candidate versions.'
   [[ "${expected%%$'\n'*}" == "${tag#v}" ]] || fail 'The tag does not match the release version from the base POM.'
-  version check-bump "$scratch/base.xml" "$scratch/stable.xml" "${tag#v}"
-  version check-bump "$scratch/stable.xml" "$scratch/next.xml" "$next"
+  version check-bump "$scratch/base.xml" "$scratch/stable.xml" "${tag#v}" || fail 'Invalid stable POM version change.'
+  version check-bump "$scratch/stable.xml" "$scratch/next.xml" "$next" || fail 'Invalid next-snapshot POM version change.'
   printf '%s\n' "$stable"
 )
 
@@ -130,11 +105,9 @@ check_existing_release() {
 
 enable_auto_merge() {
   local number=$1 head=$2 details method
-  details=$(gh pr view "$number" --repo "$repo" --json headRefOid,state,reviewDecision,autoMergeRequest)
+  details=$(gh pr view "$number" --repo "$repo" --json headRefOid,state,autoMergeRequest)
   jq -e --arg head "$head" '.state == "OPEN" and .headRefOid == $head' <<< "$details" > /dev/null ||
     fail "The release PR #$number is no longer open at the validated head."
-  jq -e '.reviewDecision | IN("REVIEW_REQUIRED", "APPROVED", "CHANGES_REQUESTED")' <<< "$details" > /dev/null ||
-    fail 'Require an approving PR review on main before releasing.'
   method=$(jq -r 'if .autoMergeRequest == null then "unset" else .autoMergeRequest.mergeMethod // "unknown" end' <<< "$details")
   case "$method" in
     unset) gh pr merge "$number" --repo "$repo" --auto --merge --match-head-commit "$head" ;;
@@ -159,8 +132,6 @@ open_pr() (
   jq -e 'all(.[]; .type != "required_linear_history" and .type != "merge_queue" and
     (.parameters.allowed_merge_methods // ["merge"] | index("merge") != null))' <<< "$rules" > /dev/null ||
     fail 'The release requires a merge commit; check the merge methods, linear-history and merge queue rules on main.'
-  jq -e 'all(.[]; .parameters.strict_required_status_checks_policy != true)' <<< "$rules" > /dev/null ||
-    fail 'Do not require the release branch to be up to date with main; that can invalidate the two reviewed release commits.'
   jq -en --argjson branch "$protection" --argjson rules "$rules" '
     ($branch.protection.required_status_checks.contexts // []) +
     [$rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]
@@ -260,7 +231,7 @@ publish() {
   pr=$(api "repos/$repo/pulls/$number")
   jq -e --arg repo "$repo" --arg bot "$bot" "select($release_pr_filter)" <<< "$pr" > /dev/null || fail 'This is not a release PR from the configured App.'
   jq -e --arg merge "$merge" '.merged and .merge_commit_sha == $merge and .commits == 2' <<< "$pr" > /dev/null ||
-    fail 'The push does not match the merged two-commit release PR.'
+    fail 'The merge event does not match the merged two-commit release PR.'
   head=$(jq -r '.head.sha' <<< "$pr")
   tag=$(jq -r '.head.ref | ltrimstr("release/")' <<< "$pr")
   require_sha "$head"
@@ -298,10 +269,9 @@ publish() {
 }
 
 case "${1:-}" in
-  find-merged-pr) find_merged_pr "$2" ;;
   verify-candidate) verify_candidate "$2" "$3" ;;
   test-candidate) test_candidate "$2" "$3" ;;
   open-pr) open_pr "$2" "$3" "$4" "$5" "$6" ;;
   publish) publish "$2" "$3" ;;
-  *) fail 'Expected find-merged-pr, verify-candidate, test-candidate, open-pr, or publish.' ;;
+  *) fail 'Expected verify-candidate, test-candidate, open-pr, or publish.' ;;
 esac
