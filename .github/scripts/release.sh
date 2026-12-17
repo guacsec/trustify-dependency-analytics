@@ -4,6 +4,7 @@ set -euo pipefail
 scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
 bot=${RELEASE_APP_BOT_LOGIN:-}
+next_snapshot_subject='build(release): start '
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 api() { gh api -H 'X-GitHub-Api-Version: 2022-11-28' "$@"; }
@@ -27,6 +28,49 @@ release_pr_filter='
   .user.login == $bot and .head.repo.full_name == $repo and
   .base.repo.full_name == $repo and .base.ref == "main" and
   (.head.ref | startswith("release/v"))'
+
+find_merged_pr() {
+  local merge=$1 subject prs lookup_result delay
+  # Only a merge of the generated next-snapshot commit is a release candidate.
+  subject=$(git show -s --format=%s "$merge^2" 2>/dev/null) || return 0
+  [[ "$subject" == "$next_snapshot_subject"* ]] || return 0
+  require_app
+
+  # Retry API failures and delayed associations only for release candidates.
+  for delay in 0 2 4 8; do
+    if (( delay )); then sleep "$delay"; fi
+    if ! prs=$(api --paginate --slurp "repos/$repo/commits/$merge/pulls"); then
+      continue
+    fi
+    lookup_result=$(jq -r --arg repo "$repo" --arg bot "$bot" --arg merge "$merge" "
+      [.[][] | select(.merged_at != null and .merge_commit_sha == \$merge)]
+      | if length == 0 then \"unindexed\"
+        else map(select($release_pr_filter))
+        | if length > 1 then error(\"Multiple release PRs match this merge\") else .[0].number // \"ordinary\" end
+        end" <<< "$prs") || return 1
+    case "$lookup_result" in
+      ordinary) return 0 ;;
+      unindexed) ;;
+      *) printf '%s\n' "$lookup_result"; return 0 ;;
+    esac
+  done
+  fail "Could not identify the merged PR for $merge. Re-run this Release run."
+}
+
+find_merged_releases() {
+  local before=$1 after=$2 merges merge pr
+  require_sha "$before"
+  require_sha "$after"
+  git merge-base --is-ancestor "$before" "$after" || fail 'Expected a fast-forward push to main.'
+  merges=$(git rev-list --first-parent --merges --reverse "$before..$after")
+  while IFS= read -r merge; do
+    [[ -n "$merge" ]] || continue
+    pr=$(find_merged_pr "$merge")
+    if [[ -n "$pr" ]]; then
+      jq -cn --arg merge "$merge" --argjson pr "$pr" '{merge: $merge, pr: $pr}'
+    fi
+  done <<< "$merges"
+}
 
 verify_candidate() (
   local head=$1 tag=$2 stable base base_snapshot next expected scratch
@@ -190,7 +234,7 @@ open_pr() (
     git -c commit.gpgsign=false commit -m "build(release): prepare $tag"
     cp -- "$next_pom" pom.xml
     git add -- pom.xml
-    git -c commit.gpgsign=false commit -m "build(release): start $next_version"
+    git -c commit.gpgsign=false commit -m "$next_snapshot_subject$next_version"
     head=$(git rev-parse HEAD)
     stable=$(verify_candidate "$head" "$tag")
     # An empty lease means create only: even a concurrent fast-forward is refused.
@@ -269,9 +313,10 @@ publish() {
 }
 
 case "${1:-}" in
+  find-merged-releases) find_merged_releases "$2" "$3" ;;
   verify-candidate) verify_candidate "$2" "$3" ;;
   test-candidate) test_candidate "$2" "$3" ;;
   open-pr) open_pr "$2" "$3" "$4" "$5" "$6" ;;
   publish) publish "$2" "$3" ;;
-  *) fail 'Expected verify-candidate, test-candidate, open-pr, or publish.' ;;
+  *) fail 'Expected find-merged-releases, verify-candidate, test-candidate, open-pr, or publish.' ;;
 esac

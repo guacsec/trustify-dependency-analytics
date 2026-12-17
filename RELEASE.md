@@ -51,11 +51,14 @@ builds both the usual PR checkout and the exact stable commit. Let GitHub
 auto-merge with **Create a merge commit**; do not squash, rebase, or edit the
 generated branch. No tag or release should exist while the PR is open.
 
-After merge, follow the **Release** run triggered by that PR closing in Actions
-(`gh run list --workflow release.yml --event pull_request`, then `gh run watch RUN_ID`).
-The publish job uses the PR number and merge SHA from the event and reports the
-tag, stable SHA, and release URL. The tag points to the first PR commit, not the
-next-snapshot commit or the tip of `main`.
+After merge, follow the **Release** run for the push to `main`
+(`gh run list --workflow release.yml --event push`, then `gh run watch RUN_ID`).
+The workflow checks the merges added to `main` by that push and finds their
+release PRs before starting publication. Each publish job uses the matching
+merge SHA, even if the push includes later commits. Publication runs on `main`
+so the `backend-release` environment does not need to allow PR refs. The job
+reports the tag, stable SHA, and release URL. The tag points to the first PR
+commit, not the next-snapshot commit or the tip of `main`.
 
 ## Recover safely
 
@@ -66,14 +69,15 @@ next-snapshot commit or the tip of `main`.
   a repository administrator to review the up-to-date requirement. Do not use
   **Update branch** or rebase the generated PR; either can invalidate the
   two-commit release candidate.
-- If publication fails, fix the cause and re-run the **original merge-triggered run**
-  (`gh run rerun RUN_ID --failed`). A matching tag is kept and a
+- If release PR lookup exhausts its retries or publication fails, fix the cause
+  and re-run the **original push-triggered run** (`gh run rerun RUN_ID --failed`).
+  A matching tag is kept and a
   missing release is created; a matching published release is left alone. A
   different tag target or unexpected release is a conflict to investigate, not a
   reason to force-push, move a tag, or overwrite a release.
-- If the PR merged but there is no **Release** run for its closure, or the
-  publish job was skipped, ask a repository administrator to check whether
-  GitHub delivered the closed event and whether the PR, branch protection, bot
+- If the PR merged but there is no **Release** run for the push that included it,
+  or the publish job was skipped, ask a repository administrator to check whether
+  GitHub delivered the push event and whether the PR, branch protection, bot
   login, and `backend-release` environment meet the requirements above. Do not
   dispatch a new release or tag manually to recover a merged release PR.
 - If GitHub rejects the release branch or tag because the older commit contains
@@ -87,8 +91,9 @@ Before first production use, rehearse in a non-production repository with the
 same workflow, protections, and a test App. Verify that a failing stable build
 blocks merge. With CI passing and auto-merge enabled, verify that the release PR
 stays open until it receives the required approval. After approval, confirm that
-GitHub creates a merge commit and that the resulting `pull_request: closed` run
-receives the PR number and original merge SHA and can access `backend-release`.
+GitHub creates a merge commit and that the resulting push run on `main` finds
+the release PR by that merge SHA and can access `backend-release`. Check that
+the lookup still finds the release if another commit follows it in the same push.
 Verify that publication tags the exact stable SHA and leaves the next snapshot
 on `main`. Advance `main` again before checkout and verify that checkout and
 publication still use the original merge SHA. Close an unmerged PR and merge an

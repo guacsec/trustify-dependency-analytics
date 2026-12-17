@@ -7,8 +7,7 @@ on:
         description: 'Optional higher development version (X.Y.Z-SNAPSHOT)'
         type: string
         required: false
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
 
 permissions:
@@ -16,9 +15,7 @@ permissions:
 
 # Serialize dispatches separately from each merged release PR.
 concurrency:
-  group: >-
-    backend-release-${{ github.event_name == 'workflow_dispatch' && 'dispatch' ||
-    github.event.pull_request.merge_commit_sha || github.run_id }}
+  group: backend-release-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || github.sha }}
   cancel-in-progress: false
 
 defaults:
@@ -120,36 +117,40 @@ jobs:
   check-release-merge:
     name: Check release PR merge
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.merged == true &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.base.repo.full_name == github.repository &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      vars.RELEASE_APP_BOT_LOGIN != '' &&
-      github.event.pull_request.user.login == vars.RELEASE_APP_BOT_LOGIN &&
-      github.event.pull_request.number > 0 &&
-      github.event.pull_request.merge_commit_sha != ''
+      github.event_name == 'push' && !github.event.created && !github.event.deleted &&
+      github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      eligible: ${{ steps.branch.outputs.eligible }}
+      releases: ${{ steps.merge.outputs.releases }}
     steps:
-      # Actions expressions compare strings case-insensitively. Check the exact
-      # prefix before the publish job can access the release environment.
-      - name: Require the lowercase release branch prefix
-        id: branch
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find release PRs merged in this push
+        id: merge
         env:
-          RELEASE_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_APP_BOT_LOGIN: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          if [[ "$RELEASE_HEAD_REF" == release/v* ]]; then
-            printf 'eligible=true\n' >> "$GITHUB_OUTPUT"
-          fi
+          releases=$(bash .github/scripts/release.sh find-merged-releases "$PUSH_BEFORE" "$GITHUB_SHA" | jq -cs '.')
+          printf 'releases=%s\n' "$releases" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish verified backend release
     needs: check-release-merge
-    if: needs.check-release-merge.outputs.eligible == 'true'
+    if: needs.check-release-merge.outputs.releases != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        release: ${{ fromJSON(needs.check-release-merge.outputs.releases) }}
     runs-on: ubuntu-latest
     environment: backend-release
     steps:
@@ -164,7 +165,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          ref: ${{ matrix.release.merge }}
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
 
@@ -172,6 +173,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           RELEASE_APP_BOT_LOGIN: ${{ vars.RELEASE_APP_BOT_LOGIN }}
-          RELEASE_PR: ${{ github.event.pull_request.number }}
-          RELEASE_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          RELEASE_PR: ${{ matrix.release.pr }}
+          RELEASE_MERGE_SHA: ${{ matrix.release.merge }}
         run: bash .github/scripts/release.sh publish "$RELEASE_PR" "$RELEASE_MERGE_SHA"
